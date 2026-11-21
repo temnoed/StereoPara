@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Готов к запуску"
+        android:textSize="18sp"
+        android:paddingBottom="16dp" />
+
+    <RadioGroup
+        android:id="@+id/roleGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <RadioButton
+            android:id="@+id/masterRadio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Мастер" />
+
+        <RadioButton
+            android:id="@+id/slaveRadio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Слейв" />
+    </RadioGroup>
+
+    <RadioGroup
+        android:id="@+id/channelGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <RadioButton
+            android:id="@+id/leftRadio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Левый канал" />
+
+        <RadioButton
+            android:id="@+id/rightRadio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Правый канал"
+            android:checked="true" />
+    </RadioGroup>
+
+    <Button
+        android:id="@+id/startBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Старт" />
+
+    <Button
+        android:id="@+id/stopBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Стоп" />
+</LinearLayout>
