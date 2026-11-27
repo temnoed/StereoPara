@@ -17,6 +17,6 @@ captures/
 Thumbs.db
 desktop.ini
 
-# Keystore
-*.jks
-*.keystore
+# Debug logs and UI dumps
+*.txt
+ui*.xml

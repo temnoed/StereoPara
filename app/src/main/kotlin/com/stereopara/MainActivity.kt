@@ -24,14 +24,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedRole = Role.NONE
     private var selectedChannel = Channel.RIGHT
 
-    private val projectionLauncher = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            startMasterService(result.resultCode, result.data!!)
-        } else {
-            Toast.makeText(this, "Разрешение на захват звука отклонено", Toast.LENGTH_SHORT).show()
-        }
+    companion object {
+        private const val REQ_MEDIA_PROJECTION = 1001
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,6 +51,20 @@ class MainActivity : AppCompatActivity() {
         stopBtn.setOnClickListener { stopService(Intent(this, com.stereopara.audio.StereoService::class.java)) }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        android.util.Log.e("StereoPara", "!!! onActivityResult: requestCode=$requestCode resultCode=$resultCode data=${data != null}")
+        if (requestCode == REQ_MEDIA_PROJECTION) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                android.util.Log.e("StereoPara", "!!! Permission granted, starting service")
+                startMasterService(resultCode, data)
+            } else {
+                android.util.Log.e("StereoPara", "!!! Permission denied or data null: resultCode=$resultCode")
+                Toast.makeText(this, "Разрешение на захват звука отклонено", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun onStartClicked() {
         if (selectedRole == Role.NONE) {
             Toast.makeText(this, "Выберите роль: Мастер или Слейв", Toast.LENGTH_SHORT).show()
@@ -64,20 +72,26 @@ class MainActivity : AppCompatActivity() {
         }
         if (selectedRole == Role.MASTER) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_MEDIA_PROJECTION)
         } else {
             startSlaveService()
         }
     }
 
     private fun startMasterService(resultCode: Int, data: Intent) {
-        val intent = Intent(this, com.stereopara.audio.StereoService::class.java).apply {
-            putExtra("role", "MASTER")
-            putExtra("resultCode", resultCode)
-            putExtra("data", data)
+        try {
+            val intent = Intent(this, com.stereopara.audio.StereoService::class.java).apply {
+                putExtra("role", "MASTER")
+                putExtra("resultCode", resultCode)
+                putExtra("data", data)
+            }
+            startForegroundService(intent)
+            android.util.Log.d("StereoPara", "startForegroundService called")
+            statusText.text = "Мастер запущен"
+        } catch (e: Exception) {
+            android.util.Log.e("StereoPara", "startMasterService failed", e)
+            Toast.makeText(this, "Ошибка запуска: ${e.message}", Toast.LENGTH_LONG).show()
         }
-        startForegroundService(intent)
-        statusText.text = "Мастер запущен"
     }
 
     private fun startSlaveService() {

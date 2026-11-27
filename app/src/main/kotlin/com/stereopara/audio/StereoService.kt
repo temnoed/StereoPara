@@ -10,8 +10,8 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.stereopara.R
@@ -45,6 +45,7 @@ class StereoService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         role = intent?.getStringExtra("role") ?: ""
+        Log.d("StereoPara", "onStartCommand role=$role")
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification("Запуск..."))
 
@@ -79,10 +80,13 @@ class StereoService : Service() {
     private fun startMaster(resultCode: Int, data: Intent?) {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = mpm.getMediaProjection(resultCode, data!!)
+        Log.d("StereoPara", "MediaProjection obtained: ${mediaProjection != null}")
         audioCapture = AudioCapture(mediaProjection!!, 44100)
         if (audioCapture!!.start()) {
+            Log.d("StereoPara", "AudioCapture started OK")
             updateNotification("Мастер: захват активен")
         } else {
+            Log.e("StereoPara", "AudioCapture failed to start")
             updateNotification("Мастер: ошибка захвата")
             return
         }
