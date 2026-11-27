@@ -42,6 +42,6 @@
         <service
             android:name=".audio.StereoService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback|mediaProjection" />
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>
