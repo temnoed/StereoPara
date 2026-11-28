@@ -34,6 +34,9 @@ class StereoService : Service() {
     private var role: String = ""
     private var audioCapture: AudioCapture? = null
     private var mediaProjection: MediaProjection? = null
+    private var audioPlayer: AudioPlayer? = null
+    private var controlTransport: UdpTransport? = null
+    private var slaveAudioSocket: DatagramSocket? = null
 
     // Slaves connected to this master: ip -> channel
     private val slaves = LinkedHashMap<String, Channel>()
@@ -44,13 +47,19 @@ class StereoService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        role = intent?.getStringExtra("role") ?: ""
+        val requestedRole = intent?.getStringExtra("role") ?: ""
+        if (running && requestedRole == role) {
+            Log.d("StereoPara", "already running as $role, ignoring duplicate start")
+            return START_STICKY
+        }
+        role = requestedRole
         Log.d("StereoPara", "onStartCommand role=$role")
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Запуск..."))
+        startForegroundWithType(role)
 
         acquireLocks()
 
+        AudioLevelMonitor.start()
         running = true
         when (role) {
             "MASTER" -> {
@@ -68,7 +77,11 @@ class StereoService : Service() {
 
     override fun onDestroy() {
         running = false
+        AudioLevelMonitor.stop()
         scope.cancel()
+        try { audioPlayer?.stop() } catch (_: Exception) {}
+        try { controlTransport?.close() } catch (_: Exception) {}
+        try { slaveAudioSocket?.close() } catch (_: Exception) {}
         audioCapture?.stop()
         mediaProjection?.stop()
         releaseLocks()
@@ -85,6 +98,7 @@ class StereoService : Service() {
         if (audioCapture!!.start()) {
             Log.d("StereoPara", "AudioCapture started OK")
             updateNotification("Мастер: захват активен")
+            AudioLevelMonitor.setStatus("Мастер: захват звука активен")
         } else {
             Log.e("StereoPara", "AudioCapture failed to start")
             updateNotification("Мастер: ошибка захвата")
@@ -94,6 +108,7 @@ class StereoService : Service() {
         // Control channel listener (port 45454) for SLAVE_HELLO
         scope.launch {
             val ctrl = UdpTransport(45454)
+            controlTransport = ctrl
             ctrl.open()
             while (running) {
                 val r = ctrl.receive() ?: continue
@@ -103,6 +118,7 @@ class StereoService : Service() {
                 val arg = parsed.second
                 if (cmd == com.stereopara.model.ControlPacket.SLAVE_HELLO) {
                     val ch = try { Channel.valueOf(arg) } catch (e: Exception) { Channel.RIGHT }
+                    Log.d("StereoPara", "Master: SLAVE_HELLO from ${r.third} channel=$ch")
                     synchronized(slaveLock) {
                         slaves[r.third] = ch
                     }
@@ -111,6 +127,7 @@ class StereoService : Service() {
                         r.third, 45454
                     )
                     updateNotification("Мастер: слейв ${r.third} (${ch.name})")
+                    AudioLevelMonitor.setStatus("Мастер: слейвов ${slaves.size} (${ch.name})")
                 }
             }
             ctrl.close()
@@ -122,39 +139,49 @@ class StereoService : Service() {
             val buffer = ByteArray(bufSize)
             val seq = intArrayOf(0)
             val startMs = System.currentTimeMillis()
-            while (running) {
-                val read = audioCapture!!.read(buffer)
-                if (read <= 0) continue
-                // read may be less than bufSize; process what we have
-                val n = read
-                // Split stereo into L and R mono
-                val samples = n / 2 // total 16-bit samples (L+R)
-                val frames = samples / 2
-                val leftBytes = ByteArray(frames * 2)
-                val rightBytes = ByteArray(frames * 2)
-                for (i in 0 until frames) {
-                    leftBytes[i * 2] = buffer[i * 4]
-                    leftBytes[i * 2 + 1] = buffer[i * 4 + 1]
-                    rightBytes[i * 2] = buffer[i * 4 + 2]
-                    rightBytes[i * 2 + 1] = buffer[i * 4 + 3]
-                }
-                val ts = (System.currentTimeMillis() - startMs).toInt()
+            val sendSocket = try { DatagramSocket() } catch (e: Exception) {
+                Log.e("StereoPara", "send socket create failed", e)
+                null
+            }
+            val addrCache = HashMap<String, InetAddress>()
+            try {
+                while (running) {
+                    val read = audioCapture!!.read(buffer)
+                    if (read <= 0) continue
+                    // read may be less than bufSize; process what we have
+                    val n = read
 
-                val targets = synchronized(slaveLock) { slaves.toMap() }
-                for ((ip, ch) in targets) {
-                    val pcm = if (ch == Channel.LEFT) leftBytes else rightBytes
-                    val pkt = AudioPacket.encode(seq[0], ts, pcm)
-                    // send on port 45455
-                    try {
-                        val s = DatagramSocket()
-                        val addr = InetAddress.getByName(ip)
-                        s.send(DatagramPacket(pkt, pkt.size, addr, 45455))
-                        s.close()
-                    } catch (e: Exception) {
-                        Log.e("StereoPara", "send error", e)
+                    // Update the on-screen level meter from what we captured.
+                    AudioLevelMonitor.updateFromPcm16(buffer, 0, n)
+
+                    // Split stereo into L and R mono
+                    val samples = n / 2 // total 16-bit samples (L+R)
+                    val frames = samples / 2
+                    val leftBytes = ByteArray(frames * 2)
+                    val rightBytes = ByteArray(frames * 2)
+                    for (i in 0 until frames) {
+                        leftBytes[i * 2] = buffer[i * 4]
+                        leftBytes[i * 2 + 1] = buffer[i * 4 + 1]
+                        rightBytes[i * 2] = buffer[i * 4 + 2]
+                        rightBytes[i * 2 + 1] = buffer[i * 4 + 3]
                     }
+                    val ts = (System.currentTimeMillis() - startMs).toInt()
+
+                    val targets = synchronized(slaveLock) { slaves.toMap() }
+                    for ((ip, ch) in targets) {
+                        val pcm = if (ch == Channel.LEFT) leftBytes else rightBytes
+                        val pkt = AudioPacket.encode(seq[0], ts, pcm)
+                        try {
+                            val addr = addrCache.getOrPut(ip) { InetAddress.getByName(ip) }
+                            sendSocket?.send(DatagramPacket(pkt, pkt.size, addr, 45455))
+                        } catch (e: Exception) {
+                            Log.e("StereoPara", "send error", e)
+                        }
+                    }
+                    seq[0]++
                 }
-                seq[0]++
+            } finally {
+                sendSocket?.close()
             }
         }
     }
@@ -164,14 +191,21 @@ class StereoService : Service() {
     private fun startSlave(channel: Channel) {
         scope.launch {
             // Discover master = gateway IP
+            AudioLevelMonitor.setStatus("Слейв: поиск шлюза...")
             val masterIp = NetworkUtils.getHotspotGatewayIp(this@StereoService)
+            Log.d("StereoPara", "Slave: gateway IP = $masterIp")
             if (masterIp == null) {
+                Log.e("StereoPara", "Slave: no gateway found")
                 updateNotification("Слейв: нет шлюза")
+                AudioLevelMonitor.setStatus("Слейв: нет шлюза — подключитесь к Wi-Fi Мастера")
                 return@launch
             }
+            Log.d("StereoPara", "Slave: connecting to $masterIp")
+            AudioLevelMonitor.setStatus("Слейв: шлюз $masterIp, ждём ответ Мастера...")
 
             // Send SLAVE_HELLO until MASTER_ACK
-            val ctrl = UdpTransport(45454)
+            val ctrl = UdpTransport(45454, soTimeoutMs = 1500)
+            controlTransport = ctrl
             ctrl.open()
             var acked = false
             while (running && !acked) {
@@ -186,12 +220,16 @@ class StereoService : Service() {
                     val parsed = ControlPacket.parse(text)
                     if (parsed != null) {
                         val cmd = parsed.first
-                        if (cmd == ControlPacket.MASTER_ACK) acked = true
+                        if (cmd == ControlPacket.MASTER_ACK) {
+                            acked = true
+                            Log.d("StereoPara", "Slave: MASTER_ACK received")
+                        }
                     }
                 }
                 if (!acked) delay(1000)
             }
             updateNotification("Слейв: подключен к $masterIp")
+            AudioLevelMonitor.setStatus("Слейв: подключен к $masterIp")
 
             // Audio receive + playback
             val jitter = JitterBuffer(
@@ -199,34 +237,41 @@ class StereoService : Service() {
                 targetSamples = 44100 / 20          // 50ms
             )
             val player = AudioPlayer(44100, android.media.AudioFormat.CHANNEL_OUT_MONO)
+            audioPlayer = player
             player.start()
 
             // Receive thread
             val recvSocket = DatagramSocket(45455)
+            slaveAudioSocket = recvSocket
             scope.launch {
                 val buf = ByteArray(2048)
                 var lastSeq = -1
-                while (running) {
-                    val pkt = DatagramPacket(buf, buf.size)
-                    recvSocket.receive(pkt)
-                    val decoded = AudioPacket.decode(pkt.data, pkt.length) ?: continue
-                    val seq = decoded.first
-                    val ts = decoded.second
-                    val pcm = decoded.third
-                    if (seq <= lastSeq) continue // drop late/duplicate
-                    // detect gap -> insert silence
-                    if (lastSeq >= 0 && seq > lastSeq + 1) {
-                        val gap = seq - lastSeq - 1
-                        val silence = ShortArray(gap * (pcm.size / 2)) // rough
-                        jitter.write(silence)
+                try {
+                    while (running) {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        recvSocket.receive(pkt)
+                        val decoded = AudioPacket.decode(pkt.data, pkt.length) ?: continue
+                        val seq = decoded.first
+                        val ts = decoded.second
+                        val pcm = decoded.third
+                        if (seq <= lastSeq) continue // drop late/duplicate
+                        // detect gap -> insert silence
+                        if (lastSeq >= 0 && seq > lastSeq + 1) {
+                            val gap = seq - lastSeq - 1
+                            val silence = ShortArray(gap * (pcm.size / 2)) // rough
+                            jitter.write(silence)
+                        }
+                        lastSeq = seq
+                        // convert bytes to shorts
+                        val shorts = ShortArray(pcm.size / 2)
+                        for (i in shorts.indices) {
+                            shorts[i] = ((pcm[i * 2 + 1].toInt() shl 8) or (pcm[i * 2].toInt() and 0xFF)).toShort()
+                        }
+                        AudioLevelMonitor.updateFromShorts(shorts)
+                        jitter.write(shorts)
                     }
-                    lastSeq = seq
-                    // convert bytes to shorts
-                    val shorts = ShortArray(pcm.size / 2)
-                    for (i in shorts.indices) {
-                        shorts[i] = ((pcm[i * 2 + 1].toInt() shl 8) or (pcm[i * 2].toInt() and 0xFF)).toShort()
-                    }
-                    jitter.write(shorts)
+                } catch (e: Exception) {
+                    Log.d("StereoPara", "Slave: receive loop ended: ${e.message}")
                 }
             }
 
@@ -281,6 +326,21 @@ class StereoService : Service() {
     private fun releaseLocks() {
         try { wakeLock?.release() } catch (_: Exception) {}
         try { wifiLock?.release() } catch (_: Exception) {}
+    }
+
+    private fun startForegroundWithType(role: String) {
+        val notification = buildNotification("Запуск...")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fgType = if (role == "MASTER") {
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            }
+            startForeground(NOTIF_ID, notification, fgType)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
     }
 
     companion object {

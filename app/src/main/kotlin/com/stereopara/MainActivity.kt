@@ -5,11 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.stereopara.audio.AudioLevelMonitor
 import com.stereopara.model.Channel
 import com.stereopara.model.Role
 
@@ -20,6 +25,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var channelGroup: RadioGroup
     private lateinit var startBtn: Button
     private lateinit var stopBtn: Button
+    private lateinit var levelLabel: TextView
+    private lateinit var levelBar: ProgressBar
+    private lateinit var levelText: TextView
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val levelTick = object : Runnable {
+        override fun run() {
+            val active = AudioLevelMonitor.running
+            val vis = if (active) View.VISIBLE else View.GONE
+            levelLabel.visibility = vis
+            levelBar.visibility = vis
+            levelText.visibility = vis
+            if (active) {
+                val pct = (AudioLevelMonitor.level * 100f).toInt().coerceIn(0, 100)
+                levelBar.progress = pct
+                levelText.text = "$pct%  (пакетов: ${AudioLevelMonitor.packets})"
+                val st = AudioLevelMonitor.status
+                levelLabel.text = if (st.isEmpty()) "Уровень звука" else st
+            }
+            uiHandler.postDelayed(this, 100)
+        }
+    }
 
     private var selectedRole = Role.NONE
     private var selectedChannel = Channel.RIGHT
@@ -37,6 +64,11 @@ class MainActivity : AppCompatActivity() {
         channelGroup = findViewById(R.id.channelGroup)
         startBtn = findViewById(R.id.startBtn)
         stopBtn = findViewById(R.id.stopBtn)
+        levelLabel = findViewById(R.id.levelLabel)
+        levelBar = findViewById(R.id.levelBar)
+        levelText = findViewById(R.id.levelText)
+
+        uiHandler.post(levelTick)
 
         roleGroup.setOnCheckedChangeListener { _, checkedId ->
             selectedRole = if (checkedId == R.id.masterRadio) Role.MASTER else Role.SLAVE
@@ -49,6 +81,11 @@ class MainActivity : AppCompatActivity() {
 
         startBtn.setOnClickListener { onStartClicked() }
         stopBtn.setOnClickListener { stopService(Intent(this, com.stereopara.audio.StereoService::class.java)) }
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(levelTick)
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

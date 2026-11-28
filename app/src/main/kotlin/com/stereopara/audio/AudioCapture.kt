@@ -37,7 +37,20 @@ class AudioCapture(
             .setAudioPlaybackCaptureConfig(config)
             .build()
 
-        return recorder?.state == AudioRecord.STATE_INITIALIZED
+        val rec = recorder ?: return false
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            android.util.Log.e("StereoPara", "AudioRecord not initialized, state=${rec.state}")
+            return false
+        }
+        return try {
+            rec.startRecording()
+            val ok = rec.recordingState == AudioRecord.RECORDSTATE_RECORDING
+            android.util.Log.d("StereoPara", "AudioRecord.startRecording -> recording=$ok")
+            ok
+        } catch (e: Exception) {
+            android.util.Log.e("StereoPara", "AudioRecord.startRecording failed", e)
+            false
+        }
     }
 
     fun read(buffer: ByteArray): Int {

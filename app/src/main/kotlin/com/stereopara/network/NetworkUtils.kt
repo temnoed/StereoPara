@@ -2,7 +2,7 @@ package com.stereopara.network
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.LinkProperties
+import android.net.NetworkCapabilities
 import android.net.Network
 import android.net.wifi.WifiManager
 import java.net.Inet4Address
@@ -16,18 +16,40 @@ object NetworkUtils {
      */
     fun getHotspotGatewayIp(context: Context): String? {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network: Network = cm.activeNetwork ?: return null
-        val props: LinkProperties = cm.getLinkProperties(network) ?: return null
+        
+        // Try all networks, prefer Wi-Fi
+        for (network in cm.allNetworks) {
+            val props = cm.getLinkProperties(network) ?: continue
+            // Check if this is a Wi-Fi network
+            val nc = cm.getNetworkCapabilities(network)
+            val isWifi = nc?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            if (!isWifi) continue
+            
+            for (route in props.routes) {
+                if (route.isDefaultRoute && route.gateway is Inet4Address) {
+                    return route.gateway!!.hostAddress
+                }
+            }
+            // Fallback: first IPv4 address on the interface that looks like a gateway
+            for (addr in props.linkAddresses) {
+                val a = addr.address
+                if (a is Inet4Address && !a.isLoopbackAddress) {
+                    // Try to derive gateway: usually .1 on the subnet
+                    val ip = a.hostAddress!!
+                    val parts = ip.split(".")
+                    if (parts.size == 4) {
+                        return "${parts[0]}.${parts[1]}.${parts[2]}.1"
+                    }
+                }
+            }
+        }
+        
+        // Last resort: try active network
+        val network = cm.activeNetwork ?: return null
+        val props = cm.getLinkProperties(network) ?: return null
         for (route in props.routes) {
             if (route.isDefaultRoute && route.gateway is Inet4Address) {
                 return route.gateway!!.hostAddress
-            }
-        }
-        // Fallback: first IPv4 address on the interface
-        for (addr in props.linkAddresses) {
-            val a = addr.address
-            if (a is Inet4Address && !a.isLoopbackAddress) {
-                return a.hostAddress
             }
         }
         return null

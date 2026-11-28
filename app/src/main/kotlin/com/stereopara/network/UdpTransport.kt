@@ -10,7 +10,8 @@ import java.net.InetSocketAddress
 class UdpTransport(
     private val bindPort: Int,
     private val targetIp: String? = null,
-    private val targetPort: Int? = null
+    private val targetPort: Int? = null,
+    private val soTimeoutMs: Int = 0
 ) {
     private var socket: DatagramSocket? = null
     private val buffer = ByteArray(2048)
@@ -19,7 +20,7 @@ class UdpTransport(
         socket = DatagramSocket(null).apply {
             reuseAddress = true
             bind(InetSocketAddress(bindPort))
-            soTimeout = 0
+            soTimeout = soTimeoutMs
         }
     }
 

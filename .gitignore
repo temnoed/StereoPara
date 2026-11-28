@@ -20,3 +20,5 @@ desktop.ini
 # Debug logs and UI dumps
 *.txt
 ui*.xml
+
+*.png

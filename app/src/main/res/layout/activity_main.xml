@@ -64,4 +64,34 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Стоп" />
+
+    <TextView
+        android:id="@+id/levelLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:text="Уровень звука"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
+    <ProgressBar
+        android:id="@+id/levelBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:layout_marginTop="4dp"
+        android:max="100"
+        android:progress="0"
+        android:progressTint="#00E676"
+        android:progressBackgroundTint="#33000000"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/levelText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="0%"
+        android:textSize="16sp"
+        android:visibility="gone" />
 </LinearLayout>
