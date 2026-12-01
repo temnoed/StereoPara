@@ -36,17 +36,20 @@ class AudioPlayer(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
-        track?.play()
     }
 
     /**
-     * Queue one full output buffer of silence. After this the software
-     * prebuffer is no longer drained into AudioTrack at startup, so the
-     * configured delay stays exact and every slider step has an effect.
+     * Fill the output queue with silence. Called after playback has started,
+     * so the output pipeline is already warmed up and this write does not
+     * stall the caller for the HAL startup time.
      */
     fun primeWithSilence() {
         val n = bufferBytes
         if (n > 0) track?.write(ByteArray(n), 0, n)
+    }
+
+    fun play() {
+        track?.play()
     }
 
     fun write(data: ByteArray) {

@@ -251,7 +251,6 @@ class StereoService : Service() {
                         recvSocket.receive(pkt)
                         val decoded = AudioPacket.decode(pkt.data, pkt.length) ?: continue
                         val seq = decoded.first
-                        val ts = decoded.second
                         val pcm = decoded.third
                         if (seq <= lastSeq) continue // drop late/duplicate
                         // detect gap -> insert silence
@@ -282,6 +281,11 @@ class StereoService : Service() {
                 val chunk = sampleRate / 50 // 20 ms in samples
                 val fade = sampleRate / 200 // 5 ms crossfade
 
+                // Warm up the output pipeline now, while the prebuffer fills;
+                // the first AudioTrack write after play() can otherwise stall
+                // for the HAL startup time (~150 ms) and inflate the buffer.
+                player.play()
+
                 // Prebuffer up to the requested delay, following slider changes.
                 while (running) {
                     val targetSamples = SyncState.targetDelayMs * sampleRate / 1000
@@ -289,16 +293,21 @@ class StereoService : Service() {
                     if (jitter.level >= targetSamples) break
                     delay(10)
                 }
-                // Trim any excess collected while the slider moved during
-                // prebuffering, so the configured delay is exact.
+
+                // Give the receive thread time to drain packets that queued in
+                // the UDP socket while AudioTrack was being created, then trim
+                // to the requested delay so the start is exact and near-live.
+                delay(300)
+
+                // Fill the already-running output queue with silence, then
+                // trim the software buffer. The prime keeps the configured
+                // delay from draining into AudioTrack once the loop starts.
+                player.primeWithSilence()
                 val startTargetSamples = SyncState.targetDelayMs * sampleRate / 1000
                 val excess = jitter.level - startTargetSamples
                 if (excess > 0) jitter.skip(excess)
                 SyncState.bufferMs = jitter.level * 1000 / sampleRate
 
-                // Fill the AudioTrack queue with silence so the software
-                // prebuffer is not consumed just to fill the output queue.
-                player.primeWithSilence()
                 var appliedTargetMs = SyncState.targetDelayMs
 
                 while (running) {
