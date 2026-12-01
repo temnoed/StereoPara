@@ -11,10 +11,12 @@ import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.RadioGroup
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.stereopara.audio.AudioLevelMonitor
+import com.stereopara.audio.SyncState
 import com.stereopara.model.Channel
 import com.stereopara.model.Role
 
@@ -23,6 +25,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var roleGroup: RadioGroup
     private lateinit var channelGroup: RadioGroup
+    private lateinit var syncGroup: View
+    private lateinit var syncSeek: SeekBar
+    private lateinit var syncLabel: TextView
+    private lateinit var syncBuffer: TextView
     private lateinit var startBtn: Button
     private lateinit var stopBtn: Button
     private lateinit var levelLabel: TextView
@@ -44,6 +50,9 @@ class MainActivity : AppCompatActivity() {
                 val st = AudioLevelMonitor.status
                 levelLabel.text = if (st.isEmpty()) "Уровень звука" else st
             }
+            if (syncGroup.visibility == View.VISIBLE) {
+                updateSyncLabels()
+            }
             uiHandler.postDelayed(this, 100)
         }
     }
@@ -62,6 +71,10 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         roleGroup = findViewById(R.id.roleGroup)
         channelGroup = findViewById(R.id.channelGroup)
+        syncGroup = findViewById(R.id.syncGroup)
+        syncSeek = findViewById(R.id.syncSeek)
+        syncLabel = findViewById(R.id.syncLabel)
+        syncBuffer = findViewById(R.id.syncBuffer)
         startBtn = findViewById(R.id.startBtn)
         stopBtn = findViewById(R.id.stopBtn)
         levelLabel = findViewById(R.id.levelLabel)
@@ -70,9 +83,34 @@ class MainActivity : AppCompatActivity() {
 
         uiHandler.post(levelTick)
 
+        syncSeek.progress = delayToProgress(SyncState.targetDelayMs)
+        syncSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) setTargetDelay(progressToDelay(progress))
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        findViewById<Button>(R.id.syncEarlierBtn).setOnClickListener {
+            setTargetDelay(SyncState.targetDelayMs - 10)
+        }
+        findViewById<Button>(R.id.syncLaterBtn).setOnClickListener {
+            setTargetDelay(SyncState.targetDelayMs + 10)
+        }
+        findViewById<Button>(R.id.syncResetBtn).setOnClickListener {
+            setTargetDelay(SyncState.DEFAULT_DELAY_MS)
+        }
+
         roleGroup.setOnCheckedChangeListener { _, checkedId ->
             selectedRole = if (checkedId == R.id.masterRadio) Role.MASTER else Role.SLAVE
-            channelGroup.visibility = if (selectedRole == Role.SLAVE) android.view.View.VISIBLE else android.view.View.GONE
+            val slave = selectedRole == Role.SLAVE
+            channelGroup.visibility = if (slave) View.VISIBLE else View.GONE
+            syncGroup.visibility = if (slave) View.VISIBLE else View.GONE
+            if (slave) {
+                syncSeek.progress = delayToProgress(SyncState.targetDelayMs)
+                updateSyncLabels()
+            }
         }
 
         channelGroup.setOnCheckedChangeListener { _, checkedId ->
@@ -81,6 +119,27 @@ class MainActivity : AppCompatActivity() {
 
         startBtn.setOnClickListener { onStartClicked() }
         stopBtn.setOnClickListener { stopService(Intent(this, com.stereopara.audio.StereoService::class.java)) }
+    }
+
+    // SeekBar 0..38 maps to 20..400 ms in 10 ms steps.
+    private fun delayToProgress(ms: Int): Int =
+        ((ms - SyncState.MIN_DELAY_MS) / 10).coerceIn(0, 38)
+
+    private fun progressToDelay(progress: Int): Int =
+        SyncState.MIN_DELAY_MS + progress.coerceIn(0, 38) * 10
+
+    private fun setTargetDelay(ms: Int) {
+        val clamped = ms.coerceIn(SyncState.MIN_DELAY_MS, SyncState.MAX_DELAY_MS)
+        SyncState.targetDelayMs = clamped
+        val progress = delayToProgress(clamped)
+        if (syncSeek.progress != progress) syncSeek.progress = progress
+        updateSyncLabels()
+    }
+
+    private fun updateSyncLabels() {
+        syncLabel.text = "Задержка Слейва: ${SyncState.targetDelayMs} мс"
+        val buf = SyncState.bufferMs
+        syncBuffer.text = if (buf > 0) "Буфер: $buf мс" else "Буфер: — мс"
     }
 
     override fun onDestroy() {

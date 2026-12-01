@@ -232,10 +232,9 @@ class StereoService : Service() {
             AudioLevelMonitor.setStatus("Слейв: подключен к $masterIp")
 
             // Audio receive + playback
-            val jitter = JitterBuffer(
-                capacitySamples = 44100 * 2 / 10,  // 200ms
-                targetSamples = 44100 / 20          // 50ms
-            )
+            // 2 s software buffer; the playback delay is controlled by SyncState.
+            val jitter = JitterBuffer(capacitySamples = 44100 * 2)
+            SyncState.bufferMs = 0
             val player = AudioPlayer(44100, android.media.AudioFormat.CHANNEL_OUT_MONO)
             audioPlayer = player
             player.start()
@@ -276,11 +275,47 @@ class StereoService : Service() {
             }
 
             // Playback thread
+            // Plays at 1.0x; slider changes only shift the phase by skipping a
+            // short crossfaded fragment (earlier) or inserting silence (later).
             scope.launch {
-                val chunk = 44100 / 50 // 20ms in samples
+                val sampleRate = 44100
+                val chunk = sampleRate / 50 // 20 ms in samples
+                val fade = sampleRate / 200 // 5 ms crossfade
+
+                // Prebuffer up to the requested delay, following slider changes.
                 while (running) {
+                    val targetSamples = SyncState.targetDelayMs * sampleRate / 1000
+                    SyncState.bufferMs = jitter.level * 1000 / sampleRate
+                    if (jitter.level >= targetSamples) break
+                    delay(10)
+                }
+                // Trim any excess collected while the slider moved during
+                // prebuffering, so the configured delay is exact.
+                val startTargetSamples = SyncState.targetDelayMs * sampleRate / 1000
+                val excess = jitter.level - startTargetSamples
+                if (excess > 0) jitter.skip(excess)
+                SyncState.bufferMs = jitter.level * 1000 / sampleRate
+
+                // Fill the AudioTrack queue with silence so the software
+                // prebuffer is not consumed just to fill the output queue.
+                player.primeWithSilence()
+                var appliedTargetMs = SyncState.targetDelayMs
+
+                while (running) {
+                    val targetMs = SyncState.targetDelayMs
+                    if (targetMs != appliedTargetMs) {
+                        val deltaMs = targetMs - appliedTargetMs
+                        if (deltaMs > 0) {
+                            insertSilence(player, jitter, sampleRate, deltaMs, fade)
+                        } else {
+                            skipWithCrossfade(player, jitter, sampleRate, -deltaMs, fade)
+                        }
+                        appliedTargetMs = targetMs
+                    }
+
                     val data = jitter.read(chunk)
                     player.write(data)
+                    SyncState.bufferMs = jitter.level * 1000 / sampleRate
                 }
             }
 
@@ -289,6 +324,86 @@ class StereoService : Service() {
     }
 
     // ---------- helpers ----------
+
+    /**
+     * Add [delayMs] of latency without touching tempo: fade out the next short
+     * fragment, insert silence, then fade the following fragment back in.
+     */
+    private fun insertSilence(
+        player: AudioPlayer,
+        jitter: JitterBuffer,
+        sampleRate: Int,
+        delayMs: Int,
+        fadeSamples: Int
+    ) {
+        val out = jitter.read(fadeSamples)
+        applyFade(out, fadeIn = false)
+        player.write(out)
+
+        val silenceSamples = delayMs * sampleRate / 1000
+        if (silenceSamples > 0) {
+            player.write(ByteArray(silenceSamples * 2))
+        }
+
+        val back = jitter.read(fadeSamples)
+        applyFade(back, fadeIn = true)
+        player.write(back)
+    }
+
+    /**
+     * Remove [skipMs] of latency with a short crossfade so no click is heard.
+     * Consumes fade + (skipMs - fade) + fade samples and emits fade samples,
+     * i.e. the audio timeline is shortened by exactly [skipMs].
+     */
+    private fun skipWithCrossfade(
+        player: AudioPlayer,
+        jitter: JitterBuffer,
+        sampleRate: Int,
+        skipMs: Int,
+        fadeSamples: Int
+    ) {
+        val targetSamples = skipMs * sampleRate / 1000
+        if (targetSamples <= 0) return
+        val fade = minOf(fadeSamples, targetSamples)
+        val before = jitter.read(fade)
+        jitter.skip(targetSamples - fade)
+        val after = jitter.read(fade)
+
+        val mixed = ByteArray(fade * 2)
+        for (i in 0 until fade) {
+            val a = readShortLe(before, i)
+            val b = readShortLe(after, i)
+            val gainOut = (fade - i).toFloat() / fade
+            val gainIn = (i + 1).toFloat() / fade
+            writeShortLe(mixed, i, (a * gainOut + b * gainIn).toInt())
+        }
+        player.write(mixed)
+    }
+
+    private fun applyFade(data: ByteArray, fadeIn: Boolean) {
+        val samples = data.size / 2
+        if (samples == 0) return
+        for (i in 0 until samples) {
+            val s = readShortLe(data, i)
+            val gain = if (fadeIn) {
+                (i + 1).toFloat() / samples
+            } else {
+                (samples - i).toFloat() / samples
+            }
+            writeShortLe(data, i, (s * gain).toInt())
+        }
+    }
+
+    private fun readShortLe(data: ByteArray, index: Int): Int {
+        val lo = data[index * 2].toInt() and 0xFF
+        val hi = data[index * 2 + 1].toInt()
+        return (hi shl 8) or lo
+    }
+
+    private fun writeShortLe(data: ByteArray, index: Int, value: Int) {
+        data[index * 2] = (value and 0xFF).toByte()
+        data[index * 2 + 1] = ((value shr 8) and 0xFF).toByte()
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

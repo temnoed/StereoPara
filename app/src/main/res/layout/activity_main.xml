@@ -53,6 +53,71 @@
             android:checked="true" />
     </RadioGroup>
 
+    <LinearLayout
+        android:id="@+id/syncGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/syncLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Задержка Слейва: 100 мс"
+            android:textSize="16sp" />
+
+        <SeekBar
+            android:id="@+id/syncSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="38"
+            android:progress="8" />
+
+        <TextView
+            android:id="@+id/syncHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Левее — раньше, правее — позже"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/syncBuffer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Буфер: — мс"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/syncEarlierBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="−10 мс" />
+
+            <Button
+                android:id="@+id/syncLaterBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="+10 мс" />
+
+            <Button
+                android:id="@+id/syncResetBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Сброс" />
+        </LinearLayout>
+    </LinearLayout>
+
     <Button
         android:id="@+id/startBtn"
         android:layout_width="match_parent"
